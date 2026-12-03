@@ -145,3 +145,74 @@ PRESETS = {
     "Data paper (5 merk × 5 kriteria)": (PAPER_CRITERIA, PAPER_DECISION, PAPER_PAIRS),
     "Contoh diperluas (8 merk × 6 kriteria, ada Harga)": (EXT_CRITERIA, EXT_DECISION, EXT_PAIRS),
 }
+
+
+# ----------------------------------------------------------------- KATALOG
+# Daftar kriteria yang bisa dipilih (ceklis). Kode, nama, jenis, satuan.
+CRITERIA_CATALOG = pd.DataFrame([
+    ("CS", "Chipset", "benefit", "skor 1–5"),
+    ("RR", "RAM & ROM", "benefit", "skor 1–5"),
+    ("BT", "Baterai", "benefit", "skor 1–5"),
+    ("UL", "Ukuran Layar", "benefit", "skor 1–5"),
+    ("FT", "Fitur Tambahan", "benefit", "skor 1–5"),
+    ("RF", "Refresh Rate Layar", "benefit", "skor 1–5"),
+    ("PD", "Sistem Pendingin", "benefit", "skor 1–5"),
+    ("KM", "Kamera", "benefit", "skor 1–5"),
+    ("HG", "Harga", "cost", "juta Rp"),
+], columns=["Kode", "Kriteria", "Jenis", "Satuan"])
+
+BRAND_CATALOG = ["Realme", "Infinix", "Xiaomi", "Samsung", "Vivo",
+                 "POCO", "OPPO", "Tecno", "iQOO", "Motorola"]
+
+PAPER_CODES = list(PAPER_DECISION.columns)
+PAPER_BRANDS = list(PAPER_DECISION.index)
+
+# Tingkat kepentingan bawaan untuk membuat nilai awal slider kriteria non-paper.
+_IMPORTANCE = {"CS": 1.0, "RR": 1.5, "BT": 3.0, "UL": 5.0, "FT": 3.0,
+               "RF": 2.5, "PD": 2.0, "KM": 1.0, "HG": 3.0}
+_SAATY = [9, 8, 7, 6, 5, 4, 3, 2, 1, 1 / 2, 1 / 3, 1 / 4, 1 / 5, 1 / 6, 1 / 7, 1 / 8, 1 / 9]
+
+
+def default_pair(a: str, b: str) -> float:
+    """Nilai awal a_ab: dari pertimbangan paper jika ada, selain itu dari rasio kepentingan."""
+    if (a, b) in PAPER_PAIRS:
+        return PAPER_PAIRS[(a, b)]
+    if (b, a) in PAPER_PAIRS:
+        return 1 / PAPER_PAIRS[(b, a)]
+    ratio = _IMPORTANCE.get(a, 1.0) / _IMPORTANCE.get(b, 1.0)
+    return min(_SAATY, key=lambda s: abs(np.log(s) - np.log(ratio)))
+
+
+_BRAND_LEVEL = {"Realme": 0.00, "Infinix": 0.05, "Xiaomi": 0.15, "Samsung": 0.15, "Vivo": -0.10,
+                "POCO": 0.15, "OPPO": 0.00, "Tecno": -0.05, "iQOO": 0.20, "Motorola": -0.05}
+_BRAND_PRICE = {"Realme": 2.6, "Infinix": 2.3, "Xiaomi": 2.5, "Samsung": 2.9, "Vivo": 2.7,
+                "POCO": 2.6, "OPPO": 2.8, "Tecno": 2.2, "iQOO": 2.9, "Motorola": 2.5}
+
+
+def _noise(seed: int, brand: str, crit: str) -> float:
+    """Angka acak -1..1 yang stabil untuk kombinasi (seed, merk, kriteria)."""
+    import zlib
+    h = zlib.crc32(f"{seed}|{brand}|{crit}".encode())
+    return np.random.default_rng(h).uniform(-1, 1)
+
+
+def synthetic_matrix(brands: list[str], codes: list[str], seed: int = 1, use_paper: bool = True) -> pd.DataFrame:
+    """Matriks keputusan sintetis. Skor kepuasan 1–5 untuk kriteria benefit, harga (juta Rp) untuk HG.
+
+    Jika use_paper=True, kombinasi merk × kriteria yang ada di paper memakai nilai asli paper.
+    """
+    rows = {}
+    for b in brands:
+        row = {}
+        for c in codes:
+            if use_paper and b in PAPER_BRANDS and c in PAPER_CODES:
+                row[c] = float(PAPER_DECISION.loc[b, c])
+            elif c == "HG":
+                row[c] = round(_BRAND_PRICE.get(b, 2.6) + 0.15 * _noise(seed, b, c), 2)
+            else:
+                v = 3.9 + _BRAND_LEVEL.get(b, 0.0) + 0.35 * _noise(seed, b, c)
+                row[c] = round(float(np.clip(v, 1, 5)), 4)
+        rows[b] = row
+    df = pd.DataFrame.from_dict(rows, orient="index")[codes]
+    df.index.name = "Merk"
+    return df
